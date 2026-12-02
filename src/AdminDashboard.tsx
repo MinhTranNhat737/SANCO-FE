@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, Bell, ChartNoAxesCombined, Check, ChevronLeft, ChevronRight, Download, Gamepad2, History, LayoutDashboard, LogOut, MessageSquare, RefreshCw, Search, Settings, ShieldCheck, Users, X } from 'lucide-react';
 import { api, ApiError } from './api';
-import type { User } from './types';
+import type { CaptchaSettings, User } from './types';
+import Turnstile from './Turnstile';
 
 type Section = 'overview' | 'users' | 'rooms' | 'matches' | 'practice' | 'reports' | 'settings' | 'audit';
 type Row = Record<string, any>;
@@ -36,6 +37,7 @@ function exportRows(data: Row[], section: string) {
 }
 export default function AdminDashboard() {
   const [user, setUser] = useState<User | null>(null), [initializing, setInitializing] = useState(true);
+  const [captcha, setCaptcha] = useState<CaptchaSettings>({ enabled: false, siteKey: '' }), [captchaToken, setCaptchaToken] = useState(''), [captchaReset, setCaptchaReset] = useState(0);
   const [section, setSection] = useState<Section>(() => sections.some(([key]) => key === location.hash.slice(1)) ? location.hash.slice(1) as Section : 'overview');
   const [overview, setOverview] = useState<Overview | null>(null), [list, setList] = useState<ListData | null>(null), [settings, setSettings] = useState<SettingsData | null>(null);
   const [query, setQuery] = useState(''), [search, setSearch] = useState(''), [filter, setFilter] = useState(''), [page, setPage] = useState(1), [revision, setRevision] = useState(0);
@@ -45,7 +47,7 @@ export default function AdminDashboard() {
   const [identifier, setIdentifier] = useState(''), [password, setPassword] = useState('');
   const requestId = useRef(0), writePending = useRef(false);
   const reportError = (e: unknown) => { setError(e instanceof Error ? e.message : 'Không thực hiện được thao tác.'); if (e instanceof ApiError && [401,403].includes(e.status)) setUser(null); };
-  async function session() { setInitializing(true); try { const data = await api('/me'); setUser(data.user); } catch (e) { reportError(e); } finally { setInitializing(false); } }
+  async function session() { setInitializing(true); try { const data = await api('/me'); setUser(data.user); if (data.captcha) setCaptcha(data.captcha); } catch (e) { reportError(e); } finally { setInitializing(false); } }
   useEffect(() => { document.getElementById('root')?.setAttribute('data-admin-mounted','true'); window.dispatchEvent(new Event('sanco-admin-mounted')); void session(); }, []);
   useEffect(() => { const change = () => { const next = location.hash.slice(1); if (sections.some(([key]) => key === next)) { setSection(next as Section); setPage(1); setSearch(''); setQuery(''); setFilter(''); setSelected(null); } }; window.addEventListener('hashchange',change); return () => window.removeEventListener('hashchange',change); }, []);
   useEffect(() => {
@@ -63,7 +65,9 @@ export default function AdminDashboard() {
     try { await work(); setSelected(null); setNotice(message); refresh(); } catch (e) { reportError(e); } finally { writePending.current = false; setBusy(false); }
   }
   async function login(e: FormEvent) {
-    e.preventDefault(); await write(async () => { const data = await api('/auth/login',{ login:identifier,password }); setUser(data.user); setPassword(''); }, 'Đã đăng nhập.');
+    e.preventDefault();
+    try { await write(async () => { const data = await api('/auth/login',{ login:identifier,password,...(captcha.enabled?{captchaToken}:{}) }); setUser(data.user); setPassword(''); setCaptchaToken(''); }, 'Đã đăng nhập.'); }
+    finally { if (captcha.enabled) setCaptchaReset(n => n + 1); }
   }
   async function logout() { await write(async () => { await api('/auth/logout',{}); setUser(null); }, 'Đã đăng xuất.'); }
   function open(type: NonNullable<typeof selected>['type'], row: Row) {
@@ -79,7 +83,7 @@ export default function AdminDashboard() {
   }
   const title = sections.find(([key]) => key === section)![1];
   if (initializing) return <main className="sanco-admin-gate"><ShieldCheck size={36}/><p role="status">Đang kiểm tra quyền truy cập…</p></main>;
-  if (!user?.admin) return <main className="sanco-admin-gate"><a href="/" className="sanco-admin-brand"><img src="/thumbs/sanco-brand.jpg" alt=""/>SÂN CỜ</a><ShieldCheck size={38}/><h1>Trang quản trị</h1><p>Đăng nhập tài khoản được cấp quyền quản trị để tiếp tục.</p>{error && <p className="sanco-admin-error" role="alert">{error}</p>}{user?.account ? <><p>Tài khoản <strong>{user.email || user.username || user.name}</strong> chưa có quyền quản trị.</p><button disabled={busy} onClick={logout}>Đổi tài khoản</button><button className="sanco-admin-secondary" onClick={session}>Kiểm tra lại quyền</button></> : <form onSubmit={login}><label>Tên tài khoản hoặc email<input autoComplete="username" type="text" autoCapitalize="none" spellCheck={false} maxLength={254} required value={identifier} onChange={e => setIdentifier(e.target.value)} placeholder="Tên tài khoản"/></label><label>Mật khẩu<input autoComplete="current-password" type="password" minLength={1} maxLength={128} required value={password} onChange={e => setPassword(e.target.value)}/></label><button disabled={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập quản trị'}</button><a href="/">Đăng nhập Google / Facebook tại trang chủ</a></form>}<a href="/">Về trang chơi cờ</a></main>;
+  if (!user?.admin) return <main className="sanco-admin-gate"><a href="/" className="sanco-admin-brand"><img src="/thumbs/sanco-brand.jpg" alt=""/>SÂN CỜ</a><ShieldCheck size={38}/><h1>Trang quản trị</h1><p>Đăng nhập tài khoản được cấp quyền quản trị để tiếp tục.</p>{error && <p className="sanco-admin-error" role="alert">{error}</p>}{user?.account ? <><p>Tài khoản <strong>{user.email || user.username || user.name}</strong> chưa có quyền quản trị.</p><button disabled={busy} onClick={logout}>Đổi tài khoản</button><button className="sanco-admin-secondary" onClick={session}>Kiểm tra lại quyền</button></> : <form onSubmit={login}><label>Tên tài khoản hoặc email<input autoComplete="username" type="text" autoCapitalize="none" spellCheck={false} maxLength={254} required value={identifier} onChange={e => setIdentifier(e.target.value)} placeholder="Tên tài khoản"/></label><label>Mật khẩu<input autoComplete="current-password" type="password" minLength={1} maxLength={128} required value={password} onChange={e => setPassword(e.target.value)}/></label>{captcha.enabled && <Turnstile key={captchaReset} siteKey={captcha.siteKey} resetKey={captchaReset} onToken={setCaptchaToken}/>}<button disabled={busy || (captcha.enabled && !captchaToken)}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập quản trị'}</button><a href="/">Đăng nhập Google / Facebook tại trang chủ</a></form>}<a href="/">Về trang chơi cờ</a></main>;
   const filters: [string,string][] = section === 'users' ? [['admin','Quản trị viên'],['suspended','Đã khóa']] : section === 'reports' ? ['open','in_progress','resolved','dismissed'].map(v => [v,labels[v]]) : section === 'rooms' ? ['waiting','playing','finished'].map(v => [v,labels[v]]) : section === 'practice' ? ['playing','finished'].map(v => [v,labels[v]]) : [];
   const columns = section === 'users' ? ['Người dùng','Quyền & trạng thái','Phiên','Ngày tham gia','Thao tác'] : section === 'rooms' ? ['Phòng / Môn','Người chơi','Trạng thái','Cập nhật','Thao tác'] : section === 'matches' ? ['Ván / Môn','Người chơi','Kết quả','Kết thúc','Chi tiết'] : section === 'practice' ? ['Ván / Môn','Người chơi','Chế độ','Cập nhật','Chi tiết'] : section === 'reports' ? ['Người gửi','Nội dung','Trạng thái','Ngày gửi','Thao tác'] : ['Người thao tác','Hành động','Đối tượng','Thời gian','Chi tiết'];
   return <div className="sanco-admin-app"><aside className="sanco-admin-sidebar"><a href="/" className="sanco-admin-brand"><img src="/thumbs/sanco-brand.jpg" alt=""/><span>SÂN CỜ<small>TRUNG TÂM QUẢN TRỊ</small></span></a><nav aria-label="Quản trị">{sections.map(([key,label,Icon]) => <button key={key} className={section === key ? 'active' : ''} onClick={() => go(key)} aria-current={section === key ? 'page' : undefined}><Icon size={19}/><span>{label}</span></button>)}</nav><div className="sanco-admin-sidebar-bottom"><ShieldCheck size={18}/><span>Chỉ dành cho quản trị viên</span><a href="/">Về website</a></div></aside><div className="sanco-admin-main"><header className="sanco-admin-top"><span><ShieldCheck size={18}/> Không gian quản trị</span><div><span>{user.name}</span><button className="sanco-admin-icon" disabled={busy} onClick={logout} aria-label="Đăng xuất"><LogOut size={19}/></button></div></header><main><div className="sanco-admin-heading"><div><span className="sanco-admin-eyebrow">SÂN CỜ / QUẢN TRỊ</span><h1>{title}</h1><p>{section === 'overview' ? 'Theo dõi hoạt động và vận hành cộng đồng chơi cờ.' : 'Quản lý dữ liệu và hoạt động trên website.'}</p></div><button className="sanco-admin-secondary" disabled={loading || busy} onClick={refresh}><RefreshCw size={17} className={loading ? 'sanco-admin-spin' : ''}/>Làm mới</button></div>{error && <div className="sanco-admin-error" role="alert">{error}<button onClick={refresh}>Thử lại</button></div>}{notice && <div className="sanco-admin-notice" role="status"><Check size={18}/>{notice}</div>}
